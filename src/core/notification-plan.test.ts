@@ -13,6 +13,10 @@ const d = (y: number, m: number, day: number, h = 0, min = 0) =>
 const pose = (at: number): RingEvent => ({ id: `p${at}`, type: 'pose', at });
 const retrait = (at: number): RingEvent => ({ id: `r${at}`, type: 'retrait', at });
 
+/** Uniquement les rappels d'action (sans la veille ni la fin de contraception). */
+const actions = (...args: Parameters<typeof buildNotificationPlan>) =>
+  buildNotificationPlan(...args).filter((n) => n.kind === 'action');
+
 describe('plan de notifications', () => {
   const p = d(2026, 11, 1, 20);
   const due = d(2026, 11, 22, 20);
@@ -22,7 +26,7 @@ describe('plan de notifications', () => {
   });
 
   test('48 rappels horaires à partir de l’échéance', () => {
-    const plan = buildNotificationPlan([pose(p)], d(2026, 11, 10));
+    const plan = actions([pose(p)], d(2026, 11, 10));
     expect(plan).toHaveLength(48);
     expect(plan[0].at).toBe(due);
     expect(plan[0].index).toBe(0);
@@ -34,7 +38,7 @@ describe('plan de notifications', () => {
   });
 
   test('en pause : rappels pour remettre l’anneau', () => {
-    const plan = buildNotificationPlan([pose(p), retrait(due)], d(2026, 11, 23));
+    const plan = actions([pose(p), retrait(due)], d(2026, 11, 23));
     expect(plan[0].action).toBe('remettre');
     expect(plan[0].at).toBe(d(2026, 11, 29, 20));
     expect(plan[0].title).toContain('remettre');
@@ -74,7 +78,7 @@ describe('plan de notifications', () => {
 
   test("rappels horaires réguliers même pendant le changement d'heure", () => {
     // retrait prévu le samedi 24 oct. 2026 à 20h ; passage à l'heure d'hiver la nuit suivante
-    const plan = buildNotificationPlan([pose(d(2026, 10, 3, 20))], d(2026, 10, 20));
+    const plan = actions([pose(d(2026, 10, 3, 20))], d(2026, 10, 20));
     expect(plan[0].at).toBe(d(2026, 10, 24, 20));
     for (let i = 1; i < plan.length; i++) {
       expect(plan[i].at - plan[i - 1].at).toBe(HOUR_MS);
@@ -95,5 +99,57 @@ describe('action rapide « C’est fait »', () => {
   test('notification d’un ancien cycle : ignorée', () => {
     const events = [pose(p), retrait(due), pose(d(2026, 11, 29, 20))];
     expect(matchesPendingAction(events, d(2026, 12, 1), 'retirer', due)).toBe(false);
+  });
+});
+
+describe('rappel la veille', () => {
+  const p = d(2026, 11, 1, 20);
+  const due = d(2026, 11, 22, 20);
+
+  test('programmé 24 h avant le retrait, à la même heure locale', () => {
+    const plan = buildNotificationPlan([pose(p)], d(2026, 11, 10));
+    const veille = plan.filter((n) => n.kind === 'veille');
+    expect(veille).toHaveLength(1);
+    expect(veille[0].at).toBe(d(2026, 11, 21, 20));
+    expect(veille[0].title).toBe('Demain à 20h00 : retirer ton anneau');
+    expect(veille[0].action).toBe('retirer');
+    expect(plan[0].kind).toBe('veille'); // plan trié : la veille passe avant l'échéance
+  });
+
+  test('aussi pour la pose', () => {
+    const plan = buildNotificationPlan([pose(p), retrait(due)], d(2026, 11, 23));
+    const veille = plan.find((n) => n.kind === 'veille')!;
+    expect(veille.at).toBe(d(2026, 11, 28, 20));
+    expect(veille.title).toBe('Demain à 20h00 : remettre ton anneau');
+  });
+
+  test('pas de rappel si la veille est déjà passée', () => {
+    const plan = buildNotificationPlan([pose(p)], d(2026, 11, 22, 9));
+    expect(plan.some((n) => n.kind === 'veille')).toBe(false);
+    expect(plan.filter((n) => n.kind === 'action')).toHaveLength(48);
+  });
+
+  test("garde l'heure locale au passage à l'heure d'hiver", () => {
+    // retrait le dimanche 25 oct. 2026 à 20h (CET) ; la veille est le samedi 24 à 20h (CEST)
+    const plan = buildNotificationPlan([pose(d(2026, 10, 4, 20))], d(2026, 10, 20));
+    const veille = plan.find((n) => n.kind === 'veille')!;
+    expect(veille.at).toBe(d(2026, 10, 24, 20));
+    expect(new Date(veille.at).getHours()).toBe(20);
+  });
+
+  test('désactivable', () => {
+    const plan = buildNotificationPlan([pose(p)], d(2026, 11, 10), { eveReminder: false });
+    expect(plan.some((n) => n.kind === 'veille')).toBe(false);
+  });
+
+  test('avec la veille et la fin de contraception, on reste sous la limite', () => {
+    const events: RingEvent[] = [
+      pose(p),
+      { id: 'x', type: 'retrait_imprevu', at: d(2026, 11, 10, 9), duree: 'plus3h' },
+    ];
+    const plan = buildNotificationPlan(events, d(2026, 11, 11), { repeatCount: 500 });
+    expect(plan.length).toBe(MAX_SCHEDULED);
+    expect(plan.filter((n) => n.kind === 'veille')).toHaveLength(1);
+    expect(plan.filter((n) => n.kind === 'extra_fin')).toHaveLength(1);
   });
 });

@@ -1,13 +1,14 @@
 import * as Notifications from 'expo-notifications';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Linking, Platform, Pressable, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, Switch, View } from 'react-native';
 
 import { Card } from '@/components/card';
 import { GlowButton } from '@/components/glow-button';
 import { Screen } from '@/components/screen';
 import { Segmented } from '@/components/segmented';
 import { ThemedText } from '@/components/themed-text';
-import { formatDateTimeCompact } from '@/core/format';
+import { BACKUP_ERROR_MESSAGES } from '@/core/backup';
+import { formatDateTimeCompact, formatDateWithYear, plural } from '@/core/format';
 import type { RingEvent } from '@/core/types';
 import {
   CATEGORY_ID,
@@ -17,10 +18,12 @@ import {
   requestExactAlarmPermission,
   requestNotificationPermission,
 } from '@/notifications/scheduler';
+import { exportBackup, pickBackup } from '@/data/backup-io';
 import { useAppStore } from '@/state/app-store';
 import { radius, spacing, useTheme } from '@/theme';
 
 import { EventEditSheet, eventLabel } from './event-edit-sheet';
+import { UpdatesCard } from './updates-card';
 
 const HISTORY_LIMIT = 40;
 
@@ -47,6 +50,44 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       </ThemedText>
       {children}
     </View>
+  );
+}
+
+function ToggleRow({
+  title,
+  description,
+  value,
+  onChange,
+}: {
+  title: string;
+  description: string;
+  value: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      onPress={() => onChange(!value)}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value }}
+      accessibilityLabel={title}
+      accessibilityHint={description}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 48 }}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <ThemedText variant="label">{title}</ThemedText>
+        <ThemedText variant="caption" tone="muted">
+          {description}
+        </ThemedText>
+      </View>
+      <Switch
+        value={value}
+        onValueChange={onChange}
+        trackColor={{ false: colors.border, true: colors.scarlet }}
+        thumbColor={value ? colors.ember : colors.textMuted}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      />
+    </Pressable>
   );
 }
 
@@ -87,7 +128,8 @@ function EventRow({ event, onPress }: { event: RingEvent; onPress: () => void })
 }
 
 export function SettingsScreen() {
-  const { events, settings, state, setSetting, resetAll, resync } = useAppStore();
+  const { events, settings, state, setSetting, resetAll, restoreBackup, resync } = useAppStore();
+  const [backupBusy, setBackupBusy] = useState(false);
   const [editing, setEditing] = useState<RingEvent | null>(null);
   const [status, setStatus] = useState<NotifStatus>({
     notifOk: null,
@@ -128,6 +170,55 @@ export function SettingsScreen() {
     Alert.alert('Test programmé', 'La notification arrive dans 5 secondes. Tu peux fermer l’appli pour la voir.');
     // Remet le plan complet en place (le test s'ajoute simplement).
     setTimeout(refreshStatus, 500);
+  };
+
+  const onExport = async () => {
+    setBackupBusy(true);
+    try {
+      await exportBackup(events, settings);
+    } catch (e) {
+      Alert.alert('Export impossible', e instanceof Error ? e.message : 'Erreur inconnue.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const onImport = async () => {
+    let res: Awaited<ReturnType<typeof pickBackup>>;
+    try {
+      res = await pickBackup();
+    } catch {
+      Alert.alert('Import impossible', 'Le fichier n’a pas pu être lu.');
+      return;
+    }
+    if (!res) return; // sélection annulée
+    if (!res.ok) {
+      Alert.alert('Import impossible', BACKUP_ERROR_MESSAGES[res.error]);
+      return;
+    }
+    const { data, summary } = res;
+    const exported = data.exportedAt ? ` Elle a été exportée le ${formatDateWithYear(data.exportedAt)}.` : '';
+    Alert.alert(
+      'Remplacer toutes les données ?',
+      `La sauvegarde contient ${plural(summary.eventCount, 'événement')}, du ${formatDateWithYear(summary.firstAt)} au ${formatDateWithYear(summary.lastAt)}.${exported}
+
+Les données actuelles de ce téléphone seront remplacées définitivement.`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Remplacer',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await restoreBackup(data);
+              Alert.alert('Sauvegarde restaurée', 'Le calendrier et les rappels ont été recalculés.');
+            } catch {
+              Alert.alert('Import impossible', 'Rien n’a été modifié.');
+            }
+          },
+        },
+      ],
+    );
   };
 
   const confirmReset = () =>
@@ -210,6 +301,12 @@ export function SettingsScreen() {
             </ThemedText>
           ) : null}
         </Card>
+        <ToggleRow
+          title="Rappel la veille"
+          description="Une notification 24 h avant, à la même heure : « Demain à 20h00 : retirer ton anneau »."
+          value={settings.eveReminder}
+          onChange={(v) => setSetting('eveReminder', v)}
+        />
         <ThemedText variant="caption" tone="muted">
           Rappels horaires programmés à l’avance après l’heure prévue
         </ThemedText>
@@ -253,11 +350,40 @@ export function SettingsScreen() {
         </ThemedText>
       </Section>
 
+      <Section title="Version">
+        <UpdatesCard />
+      </Section>
+
+      <Section title="Sauvegarde">
+        <Card>
+          <ThemedText variant="caption" tone="muted">
+            Garde une copie de l’historique (Drive, mail à toi-même…) pour la restaurer en cas de
+            changement ou de perte du téléphone. Le fichier n’est pas chiffré : range-le dans un
+            endroit privé.
+          </ThemedText>
+          <GlowButton
+            title="Exporter une sauvegarde"
+            variant="secondary"
+            size="sm"
+            loading={backupBusy}
+            onPress={onExport}
+          />
+          <GlowButton
+            title="Importer une sauvegarde"
+            variant="ghost"
+            size="sm"
+            onPress={onImport}
+            style={{ alignSelf: 'center' }}
+          />
+        </Card>
+      </Section>
+
       <Section title="Données">
         <Card>
           <ThemedText variant="caption" tone="muted">
-            Toutes les données restent sur ce téléphone : aucun compte, aucun serveur, rien n’est
-            envoyé sur Internet.
+            Les données de santé restent sur ce téléphone : aucun compte, aucun serveur. L’appli
+            contacte seulement le service de mises à jour d’Expo pour recevoir les nouvelles
+            versions, sans rien envoyer de tes dates.
           </ThemedText>
           <GlowButton title="Tout effacer" variant="secondary" size="sm" onPress={confirmReset} />
         </Card>

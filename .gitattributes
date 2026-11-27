@@ -1,0 +1,5 @@
+# Fins de ligne LF partout : l'empreinte native (runtimeVersion "fingerprint")
+# doit être identique sur ce PC Windows et sur les serveurs de build EAS.
+* text=auto eol=lf
+*.png binary
+*.jpg binary

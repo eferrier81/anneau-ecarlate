@@ -14,6 +14,7 @@ import {
 } from 'react';
 import { AppState, Platform } from 'react-native';
 
+import type { BackupData } from '@/core/backup';
 import { confirmationEvent, getCycleState, type CycleState } from '@/core/cycle';
 import type { CycleEventType, RemovalDuration, RingEvent } from '@/core/types';
 import {
@@ -24,6 +25,7 @@ import {
   listEvents,
   loadSettings,
   newId,
+  replaceAllData,
   saveSetting,
   updateEvent as dbUpdateEvent,
   type Settings,
@@ -45,6 +47,8 @@ interface AppStore {
   deleteEvent: (id: string) => Promise<void>;
   setSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => Promise<void>;
   resetAll: () => Promise<void>;
+  /** Remplace toutes les données par celles d'une sauvegarde validée. */
+  restoreBackup: (data: BackupData) => Promise<void>;
   resync: () => Promise<void>;
 }
 
@@ -64,7 +68,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setEvents(evts);
     setSettings(sets);
     setNow(Date.now());
-    syncNotifications(evts, sets.repeatCount).catch(() => undefined);
+    syncNotifications(evts, sets).catch(() => undefined);
     return evts;
   }, []);
 
@@ -176,6 +180,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     await reload();
   }, [reload]);
 
+  const restoreBackup = useCallback(
+    async (data: BackupData) => {
+      await replaceAllData(data.events, data.settings);
+      await dismissPresented();
+      await reload();
+    },
+    [reload],
+  );
+
   const resync = useCallback(async () => {
     await reload();
   }, [reload]);
@@ -194,6 +207,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       deleteEvent,
       setSetting,
       resetAll,
+      restoreBackup,
       resync,
     }),
     [
@@ -209,6 +223,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       deleteEvent,
       setSetting,
       resetAll,
+      restoreBackup,
       resync,
     ],
   );

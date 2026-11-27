@@ -10,7 +10,7 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
-import { buildNotificationPlan } from '@/core/notification-plan';
+import { buildNotificationPlan, type PlanOptions } from '@/core/notification-plan';
 import type { ActionNotificationData } from '@/core/notification-payload';
 import type { RingEvent } from '@/core/types';
 import { palettes } from '@/theme/colors';
@@ -104,19 +104,21 @@ let queue: Promise<unknown> = Promise.resolve();
 
 export function syncNotifications(
   events: readonly RingEvent[],
-  repeatCount: number,
+  options: PlanOptions,
 ): Promise<number> {
   const run = async () => {
     await setupNotifications();
     await Notifications.cancelAllScheduledNotificationsAsync();
     if (!(await hasNotificationPermission())) return 0;
 
-    const plan = buildNotificationPlan(events, Date.now(), { repeatCount });
+    const plan = buildNotificationPlan(events, Date.now(), options);
     for (const n of plan) {
       const data: ActionNotificationData =
         n.kind === 'action'
           ? { kind: 'action', action: n.action, dueAt: n.dueAt }
-          : { kind: 'extra_fin' };
+          : n.kind === 'veille'
+            ? { kind: 'veille', action: n.action, dueAt: n.dueAt }
+            : { kind: 'extra_fin' };
       await Notifications.scheduleNotificationAsync({
         identifier: n.id,
         content: {

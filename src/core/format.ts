@@ -11,6 +11,11 @@ export function formatDayLong(at: number): string {
   return format(at, 'EEEE d MMMM', { locale: fr });
 }
 
+/** « 16 novembre 2026 » */
+export function formatDateWithYear(at: number): string {
+  return format(at, 'd MMMM yyyy', { locale: fr });
+}
+
 /** « dim. 16 nov. » */
 export function formatDayShort(at: number): string {
   return format(at, 'EEE d MMM', { locale: fr });

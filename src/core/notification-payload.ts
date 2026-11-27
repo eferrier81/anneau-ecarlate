@@ -12,7 +12,7 @@ import { matchesPendingAction } from './notification-plan';
 import type { NextAction, RingEvent } from './types';
 
 export interface ActionNotificationData {
-  kind: 'action' | 'extra_fin';
+  kind: 'action' | 'veille' | 'extra_fin';
   action?: NextAction;
   dueAt?: number;
   [key: string]: unknown;

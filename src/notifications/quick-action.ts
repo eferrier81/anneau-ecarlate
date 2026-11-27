@@ -36,6 +36,6 @@ async function processDoneAction(content: unknown): Promise<boolean> {
   // Dans tous les cas : on retire les notifs affichées et on remet le plan à jour.
   await dismissPresented();
   const settings = await loadSettings();
-  await syncNotifications(events, settings.repeatCount);
+  await syncNotifications(events, settings);
   return recorded;
 }

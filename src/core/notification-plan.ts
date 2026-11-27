@@ -5,7 +5,7 @@
  * de rappels horaires à partir de l'échéance, et on annule / reprogramme tout à chaque
  * ouverture de l'appli et à chaque changement d'état.
  */
-import { getCycleState, HOUR_MS } from './cycle';
+import { addLocalDays, getCycleState, HOUR_MS } from './cycle';
 import { formatTime } from './format';
 import type { NextAction, RingEvent } from './types';
 
@@ -13,7 +13,7 @@ import type { NextAction, RingEvent } from './types';
 export const MAX_SCHEDULED = 60;
 export const DEFAULT_REPEAT_COUNT = 48;
 
-export type PlannedKind = 'action' | 'extra_fin';
+export type PlannedKind = 'action' | 'veille' | 'extra_fin';
 
 export interface PlannedNotification {
   /** Identifiant stable (permet d'annuler / reprogrammer sans doublon). */
@@ -31,6 +31,8 @@ export interface PlannedNotification {
 
 export interface PlanOptions {
   repeatCount?: number;
+  /** Notification la veille de l'échéance, à la même heure locale (défaut : oui). */
+  eveReminder?: boolean;
 }
 
 export function actionLabel(action: NextAction): string {
@@ -69,12 +71,28 @@ export function buildNotificationPlan(
     });
   }
 
+  const action = state.nextAction;
+  const verb = actionLabel(action);
+
+  // La veille, à la même heure locale (jours calendaires : heure d'été / d'hiver comprises).
+  const eveAt = addLocalDays(state.dueAt, -1);
+  if ((options.eveReminder ?? true) && eveAt > now) {
+    plan.push({
+      id: `veille-${action}-${state.dueAt}`,
+      at: eveAt,
+      kind: 'veille',
+      action,
+      dueAt: state.dueAt,
+      index: 0,
+      title: `Demain à ${formatTime(state.dueAt)} : ${verb} ton anneau`,
+      body: 'Petit rappel la veille. Une notification arrivera à l’heure prévue.',
+    });
+  }
+
   const repeatCount = Math.min(
     options.repeatCount ?? DEFAULT_REPEAT_COUNT,
     MAX_SCHEDULED - plan.length,
   );
-  const action = state.nextAction;
-  const verb = actionLabel(action);
   const first = firstReminderSlot(state.dueAt, now);
   const firstIndex = Math.round((first - state.dueAt) / HOUR_MS);
 

@@ -109,9 +109,11 @@ export interface Settings {
   theme: 'sombre' | 'clair' | 'systeme';
   /** Nombre de rappels horaires programmés à l'avance (24 ou 48). */
   repeatCount: number;
+  /** Notification la veille de chaque échéance. */
+  eveReminder: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { theme: 'sombre', repeatCount: 48 };
+export const DEFAULT_SETTINGS: Settings = { theme: 'sombre', repeatCount: 48, eveReminder: true };
 
 export async function loadSettings(): Promise<Settings> {
   const db = await getDb();
@@ -127,6 +129,7 @@ export async function loadSettings(): Promise<Settings> {
       const n = Number(value);
       if (Number.isFinite(n) && n >= 1 && n <= 59) out.repeatCount = n;
     }
+    if (key === 'eveReminder') out.eveReminder = value !== 'false';
   }
   return out;
 }
@@ -138,4 +141,37 @@ export async function saveSetting<K extends keyof Settings>(key: K, value: Setti
     key,
     String(value),
   );
+}
+
+/**
+ * Remplace TOUTES les données (restauration d'une sauvegarde), dans une seule
+ * transaction : en cas d'erreur, rien n'est modifié.
+ */
+export async function replaceAllData(
+  events: readonly RingEvent[],
+  settings: Partial<Settings>,
+): Promise<void> {
+  const db = await getDb();
+  const now = Date.now();
+  await db.withExclusiveTransactionAsync(async (txn) => {
+    await txn.execAsync('DELETE FROM events; DELETE FROM settings;');
+    for (const e of events) {
+      await txn.runAsync(
+        'INSERT INTO events (id, type, at, duree, created_at) VALUES (?, ?, ?, ?, ?)',
+        e.id,
+        e.type,
+        e.at,
+        e.type === 'retrait_imprevu' ? e.duree : null,
+        now,
+      );
+    }
+    for (const [key, value] of Object.entries(settings)) {
+      if (value === undefined) continue;
+      await txn.runAsync(
+        'INSERT INTO settings (key, value) VALUES (?, ?)',
+        key,
+        String(value),
+      );
+    }
+  });
 }

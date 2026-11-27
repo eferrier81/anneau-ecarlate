@@ -57,7 +57,10 @@
       ],
       "expo-sqlite",
       "@react-native-community/datetimepicker",
-      "expo-font"
+      "expo-font",
+      "expo-sharing",
+      "expo-image",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,
@@ -73,6 +76,14 @@
         "projectId": "08d6c002-f41d-4214-97db-f4541f62eb2e"
       }
     },
-    "owner": "eferrier"
+    "owner": "eferrier",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/08d6c002-f41d-4214-97db-f4541f62eb2e",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    }
   }
 }
